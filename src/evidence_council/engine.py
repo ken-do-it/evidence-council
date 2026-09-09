@@ -4,6 +4,7 @@ import subprocess
 from datetime import UTC, datetime
 
 from .models import schema
+from .reading import export_transcript
 from .report import markdown, synthesize
 from .storage import write_json
 
@@ -46,18 +47,30 @@ def execute(repository, question, run_dir, adapters, rounds=2, demo=False, progr
         "sessions": {},
         "errors": [],
         "stop_reason": None,
+        "providers": {p: getattr(a, "name", "demo" if demo else "unknown") for p, a in adapters.items()},
+        "requested_models": {p: getattr(a, "model", None) for p, a in adapters.items()},
+        "current_stage": None,
     }
     analyses, cross_reviews = {}, {}
+
+    def describe_error(exc):
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return f"응답 제한 시간 {exc.timeout}초 초과"
+        return f"{type(exc).__name__}: {exc}"
+
     write_json(run_dir / "schema.json", schema())
 
     def checkpoint():
         metadata["sessions"] = {p: a.session_id for p, a in adapters.items()}
         write_json(run_dir / "run.json", metadata)
+        export_transcript(run_dir)
 
     checkpoint()
     try:
         # Sequential processes make Ctrl+C cleanup deterministic. Neither initial prompt contains peer data.
         for participant, adapter in adapters.items():
+            metadata["current_stage"] = f"독립 분석 · 참가자 {participant}"
+            checkpoint()
             progress(f"[독립 분석] Participant {participant}")
             try:
                 analysis = adapter.analyze(independent_prompt(question, participant), "independent")
@@ -66,13 +79,15 @@ def execute(repository, question, run_dir, adapters, rounds=2, demo=False, progr
                 analyses[participant] = analysis
                 write_json(run_dir / f"independent-{participant}.json", analysis.model_dump())
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-                metadata["errors"].append(f"{participant} independent: {type(exc).__name__}: {exc}")
+                metadata["errors"].append(f"{participant} independent: {describe_error(exc)}")
             checkpoint()
         previous = None
         if len(analyses) == 2:
             for number in range(1, rounds + 1):
                 current = {}
                 for participant, adapter in adapters.items():
+                    metadata["current_stage"] = f"교차 검토 {number}/{rounds} · 참가자 {participant}"
+                    checkpoint()
                     peer = "B" if participant == "A" else "A"
                     progress(f"[교차 검토 {number}/{rounds}] Participant {participant}")
                     prompt = peer_prompt(question, peer, analyses[peer])
@@ -90,9 +105,8 @@ def execute(repository, question, run_dir, adapters, rounds=2, demo=False, progr
                         current[participant] = result.reviews
                         write_json(run_dir / f"cross-{number}-{participant}.json", result.model_dump())
                     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-                        metadata["errors"].append(
-                            f"{participant} cross-{number}: {type(exc).__name__}: {exc}"
-                        )
+                        metadata["errors"].append(f"{participant} cross-{number}: {describe_error(exc)}")
+                    checkpoint()
                 cross_reviews.update(current)
                 if len(current) != 2:
                     metadata["stop_reason"] = "provider_failure"

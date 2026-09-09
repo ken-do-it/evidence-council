@@ -35,6 +35,7 @@ def synthesize(repository, analyses, cross_reviews):
 
 
 def markdown(metadata, rows):
+    requested_models = metadata.get("requested_models", {})
     lines = [
         "# Evidence Council 보고서",
         "",
@@ -49,6 +50,14 @@ def markdown(metadata, rows):
         ),
         "",
     ]
+    if requested_models:
+        lines.insert(
+            6,
+            "- 모델 요청: "
+            + ", ".join(
+                f"{participant}={model or 'CLI 기본값'}" for participant, model in requested_models.items()
+            ),
+        )
     if metadata.get("demo"):
         lines += ["> DEMO: 사전 작성한 가상 분석입니다. 실제 모델의 답변이 아닙니다.", ""]
     for error in metadata.get("errors", []):

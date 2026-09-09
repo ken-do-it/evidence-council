@@ -2,11 +2,24 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
+
+from .storage import write_json
 
 
 class ProviderError(RuntimeError):
     pass
+
+
+def print_progress(message):
+    try:
+        print(message, flush=True)
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        print(message.encode(encoding, errors="backslashreplace").decode(encoding), flush=True)
 
 
 def executable(name: str) -> list[str]:
@@ -50,7 +63,15 @@ def terminate_tree(proc: subprocess.Popen) -> None:
 
 
 def run_process(
-    command: list[str], prompt: str, cwd: Path, timeout: int, stdout_path: Path, stderr_path: Path
+    command: list[str],
+    prompt: str,
+    cwd: Path,
+    timeout: int,
+    stdout_path: Path,
+    stderr_path: Path,
+    *,
+    heartbeat_interval: float = 10.0,
+    progress=print_progress,
 ) -> str:
     kwargs = (
         {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -70,8 +91,54 @@ def run_process(
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             **kwargs,
         )
+        started = time.monotonic()
+        last_output = started
+        last_size = 0
+        first = True
         try:
-            proc.communicate(prompt, timeout=timeout)
+            write_json(
+                stdout_path.parent / "progress.json",
+                {
+                    "updated_at": datetime.now(UTC).isoformat(),
+                    "pid": proc.pid,
+                    "message": f"{stdout_path.name.removesuffix('.raw.json')} 시작 · 응답 대기",
+                    "elapsed_seconds": 0,
+                    "output_bytes": 0,
+                },
+            )
+            while True:
+                remaining = timeout - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    proc.communicate(prompt if first else None, timeout=min(heartbeat_interval, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    first = False
+                    now = time.monotonic()
+                    size = stdout_path.stat().st_size + stderr_path.stat().st_size
+                    if size != last_size:
+                        last_output, last_size = now, size
+                    elapsed = int(now - started)
+                    silence = int(now - last_output)
+                    message = (
+                        f"[대기] {stdout_path.name.removesuffix('.raw.json')} · {elapsed}초 경과 "
+                        f"/ 제한 {timeout}초 · 최근 출력 {silence}초 전 · 수신 {size}바이트"
+                    )
+                    if size == 0:
+                        message += " · 아직 출력 없음"
+                    message += " (출력 없음만으로 멈춤을 판단할 수 없습니다)"
+                    progress(message)
+                    write_json(
+                        stdout_path.parent / "progress.json",
+                        {
+                            "updated_at": datetime.now(UTC).isoformat(),
+                            "message": message,
+                            "pid": proc.pid,
+                            "elapsed_seconds": elapsed,
+                            "output_bytes": size,
+                        },
+                    )
         except BaseException:
             terminate_tree(proc)
             raise

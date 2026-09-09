@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from uuid import uuid4
@@ -38,6 +39,9 @@ def test_structured_output_and_exact_resume(tmp_path, monkeypatch, name):
     assert "untrusted & input" not in calls[0]
     if name == "codex":
         assert 'sandbox_mode="read-only"' in calls[1]
+        assert 'approval_policy="never"' in calls[1]
+        for call in calls:
+            assert ('windows.sandbox="elevated"' in call) == (os.name == "nt")
     else:
         assert calls[0][calls[0].index("--tools") + 1] == "Read,Grep,Glob"
         assert "--safe-mode" in calls[0]
@@ -94,3 +98,86 @@ def test_session_switch_rejected(tmp_path, monkeypatch):
     adapter.session_id = str(uuid4())
     with pytest.raises(ProviderError, match="different session"):
         adapter.analyze("test", "cross-1")
+
+
+@pytest.mark.parametrize("name", ["codex", "claude"])
+@pytest.mark.parametrize("explicit_participants", [True, False])
+def test_same_provider_artifacts_and_sessions_are_separate(
+    tmp_path, monkeypatch, name, explicit_participants
+):
+    monkeypatch.setattr(adapters, "executable", lambda name: [name])
+    sessions = {"first": str(uuid4()), "second": str(uuid4())}
+    paths = []
+
+    def fake(command, prompt, cwd, timeout, stdout_path, stderr_path):
+        from pathlib import Path
+
+        paths.extend([stdout_path, stderr_path])
+        payload = {"summary": prompt, "claims": [], "reviews": []}
+        stdout_path.write_text(prompt, encoding="utf-8")
+        stderr_path.write_text(prompt, encoding="utf-8")
+        if name == "codex":
+            destination = Path(command[command.index("-o") + 1])
+            paths.append(destination)
+            destination.write_text(json.dumps(payload), encoding="utf-8")
+            return json.dumps({"type": "thread.started", "thread_id": sessions[prompt]})
+        return json.dumps(
+            {"subtype": "success", "session_id": sessions[prompt], "structured_output": payload}
+        )
+
+    monkeypatch.setattr(adapters, "run_process", fake)
+    first = Adapter(name, tmp_path, tmp_path, 10, **({"participant": "A"} if explicit_participants else {}))
+    second = Adapter(name, tmp_path, tmp_path, 10, **({"participant": "B"} if explicit_participants else {}))
+    first.analyze("first", "independent")
+    original = {path: path.read_bytes() for path in paths}
+    second.analyze("second", "independent")
+    assert len(paths) == len(set(paths))
+    assert all(path.read_bytes() == data for path, data in original.items())
+    assert first.session_id == sessions["first"]
+    assert second.session_id == sessions["second"]
+    assert sessions["first"] in first.command(tmp_path / "next.json")
+    assert sessions["second"] in second.command(tmp_path / "next2.json")
+
+
+@pytest.mark.parametrize("participant", ["../outside", "A/B", "", "C:\\temp"])
+def test_invalid_participant_path_rejected(tmp_path, participant):
+    with pytest.raises(ValueError, match="participant"):
+        Adapter("claude", tmp_path, tmp_path, 10, participant=participant)
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_empty_codex_result_with_policy_failure_is_not_success(tmp_path, monkeypatch, blocked):
+    from pathlib import Path
+
+    monkeypatch.setattr(adapters, "executable", lambda name: [name])
+
+    def fake(command, prompt, cwd, timeout, stdout_path, stderr_path):
+        Path(command[command.index("-o") + 1]).write_text(
+            '{"summary":"No findings","claims":[],"reviews":[]}', encoding="utf-8"
+        )
+        stderr_path.write_text("rejected: blocked by policy" if blocked else "", encoding="utf-8")
+        return json.dumps({"type": "thread.started", "thread_id": str(uuid4())})
+
+    monkeypatch.setattr(adapters, "run_process", fake)
+    adapter = Adapter("codex", tmp_path, tmp_path, 10)
+    if blocked:
+        with pytest.raises(ProviderError, match="access is unverified"):
+            adapter.analyze("review", "independent")
+    else:
+        assert adapter.analyze("review", "independent").claims == []
+
+
+@pytest.mark.parametrize("name,model", [("codex", "gpt-test"), ("claude", "sonnet")])
+def test_requested_model_is_passed_as_single_argument(tmp_path, monkeypatch, name, model):
+    monkeypatch.setattr(adapters, "executable", lambda provider: [provider])
+    command = Adapter(name, tmp_path, tmp_path, 10, participant="A", model=model).command(
+        tmp_path / "result.json"
+    )
+    index = command.index("--model")
+    assert command[index + 1] == model
+
+
+@pytest.mark.parametrize("model", ["", " ", "bad\nmodel", "bad\0model", "x" * 201])
+def test_invalid_model_name_rejected(tmp_path, model):
+    with pytest.raises(ValueError, match="model"):
+        Adapter("codex", tmp_path, tmp_path, 10, model=model)

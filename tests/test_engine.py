@@ -24,6 +24,9 @@ def test_complete_flow_and_no_new_evidence(tmp_path):
     assert {f["category"] for f in report["findings"]} == {"disagreement", "citation_backed_agreement"}
     assert (repo / "app.py").read_bytes() == before
     assert "DEMO" in (run / "report.md").read_text(encoding="utf-8")
+    metadata = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    assert metadata["requested_models"] == {"A": None, "B": None}
+    assert "A=CLI 기본값" in (run / "report.md").read_text(encoding="utf-8")
 
 
 class Broken(DemoAdapter):

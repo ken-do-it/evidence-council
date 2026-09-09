@@ -1,14 +1,33 @@
 import json
+import os
+import re
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .models import Analysis, schema
 from .process import ProviderError, executable, run_process
 
 
 class Adapter:
-    def __init__(self, name: str, repository: Path, run_dir: Path, timeout: int):
+    def __init__(
+        self,
+        name: str,
+        repository: Path,
+        run_dir: Path,
+        timeout: int,
+        *,
+        participant: str | None = None,
+        model: str | None = None,
+    ):
+        if name not in {"codex", "claude"}:
+            raise ValueError("Unsupported provider")
+        self.participant = participant if participant is not None else uuid4().hex
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.participant):
+            raise ValueError("Invalid participant ID")
+        if model is not None and (not model.strip() or len(model) > 200 or any(c in model for c in "\r\n\0")):
+            raise ValueError("Invalid model name")
         self.name, self.repository, self.run_dir, self.timeout = name, repository, run_dir, timeout
+        self.model = model
         self.session_id: str | None = None
 
     def command(self, destination: Path) -> list[str]:
@@ -27,6 +46,12 @@ class Adapter:
                 "-o",
                 str(destination),
             ]
+            if os.name == "nt":
+                # --ignore-user-config also drops the native Windows sandbox selection.
+                # Select the stronger backend explicitly; do not widen filesystem permissions.
+                command += ["-c", 'windows.sandbox="elevated"']
+            if self.model:
+                command += ["--model", self.model]
             if self.session_id:
                 command += ["resume", self.session_id, "-"]
             else:
@@ -51,19 +76,24 @@ class Adapter:
             "--disable-slash-commands",
             "--no-chrome",
         ]
+        if self.model:
+            command += ["--model", self.model]
         if self.session_id:
             command += ["--resume", self.session_id]
         return command
 
     def analyze(self, prompt: str, stage: str) -> Analysis:
-        destination = self.run_dir / f"{stage}-{self.name}.json"
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", stage):
+            raise ValueError("Invalid stage ID")
+        prefix = f"{stage}-{self.participant}-{self.name}"
+        destination = self.run_dir / f"{prefix}.json"
         raw = run_process(
             self.command(destination),
             prompt,
             self.repository,
             self.timeout,
-            self.run_dir / f"{stage}-{self.name}.raw.json",
-            self.run_dir / f"{stage}-{self.name}.stderr.log",
+            self.run_dir / f"{prefix}.raw.json",
+            self.run_dir / f"{prefix}.stderr.log",
         )
         if self.name == "codex":
             session = None
@@ -78,6 +108,15 @@ class Adapter:
             if not destination.is_file():
                 raise ProviderError("Codex produced no structured result.")
             analysis = Analysis.model_validate_json(destination.read_text(encoding="utf-8"))
+            stderr_path = self.run_dir / f"{prefix}.stderr.log"
+            if not analysis.claims and not analysis.reviews and stderr_path.is_file():
+                with stderr_path.open("r", encoding="utf-8", errors="replace") as diagnostic:
+                    blocked = any("blocked by policy" in line for line in diagnostic)
+                if blocked:
+                    raise ProviderError(
+                        "Codex returned no findings after a command was blocked by policy. "
+                        "Repository access is unverified; inspect the sandbox configuration and stderr log."
+                    )
         else:
             envelope = json.loads(raw)
             if not isinstance(envelope, dict):
