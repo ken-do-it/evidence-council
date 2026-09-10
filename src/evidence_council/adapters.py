@@ -1,9 +1,11 @@
 import json
 import os
 import re
+import time
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from . import usage
 from .models import Analysis, schema
 from .process import ProviderError, executable, run_process
 
@@ -29,6 +31,9 @@ class Adapter:
         self.name, self.repository, self.run_dir, self.timeout = name, repository, run_dir, timeout
         self.model = model
         self.session_id: str | None = None
+        # One entry per attempt. `calls` inside it counts provider-reported turns,
+        # so a failed call stays visible with 0 billable turns instead of disappearing.
+        self.usage: list[dict] = []
 
     def command(self, destination: Path) -> list[str]:
         if self.name == "codex":
@@ -82,19 +87,44 @@ class Adapter:
             command += ["--resume", self.session_id]
         return command
 
+    def _record_usage(self, stage: str, raw: str, seconds: float) -> None:
+        """Best effort: a call that consumed tokens must be recorded even if parsing fails."""
+        try:
+            if self.name == "codex":
+                record = usage.from_codex_events(raw)
+            else:
+                record = usage.from_claude_envelope(json.loads(raw))
+        except (ValueError, TypeError):
+            record = usage.blank()
+        record.update(
+            stage=stage,
+            participant=self.participant,
+            provider=self.name,
+            requested_model=self.model,
+            wall_ms=int(seconds * 1000),
+        )
+        self.usage.append(record)
+
     def analyze(self, prompt: str, stage: str) -> Analysis:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", stage):
             raise ValueError("Invalid stage ID")
         prefix = f"{stage}-{self.participant}-{self.name}"
         destination = self.run_dir / f"{prefix}.json"
-        raw = run_process(
-            self.command(destination),
-            prompt,
-            self.repository,
-            self.timeout,
-            self.run_dir / f"{prefix}.raw.json",
-            self.run_dir / f"{prefix}.stderr.log",
-        )
+        started = time.monotonic()
+        try:
+            raw = run_process(
+                self.command(destination),
+                prompt,
+                self.repository,
+                self.timeout,
+                self.run_dir / f"{prefix}.raw.json",
+                self.run_dir / f"{prefix}.stderr.log",
+            )
+        except BaseException:
+            # A timeout or a non-zero exit still consumed budget; record the attempt.
+            self._record_usage(stage, "", time.monotonic() - started)
+            raise
+        self._record_usage(stage, raw, time.monotonic() - started)
         if self.name == "codex":
             session = None
             for line in raw.splitlines():

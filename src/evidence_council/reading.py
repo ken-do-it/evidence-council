@@ -16,6 +16,31 @@ STATES = {
     "cancelled": "취소",
 }
 VERDICTS = {"agree": "동의", "disagree": "반대", "uncertain": "판단 유보"}
+STANCES = {"concede": "철회", "hold": "유지", "revise": "부분 수정"}
+
+
+def stages_in(directory: Path) -> list[str]:
+    """Derive stages from the saved files so extra rounds are never silently dropped."""
+    rounds = set()
+    for path in directory.glob("cross-*-[AB].json"):
+        parts = path.stem.split("-")
+        if len(parts) == 3 and parts[1].isdigit():
+            rounds.add(int(parts[1]))
+    for path in directory.glob("rebuttal-*-[AB].json"):
+        parts = path.stem.split("-")
+        if len(parts) == 3 and parts[1].isdigit():
+            rounds.add(int(parts[1]))
+    stages = ["independent"]
+    for number in sorted(rounds):
+        stages += [f"cross-{number}", f"rebuttal-{number}"]
+    return stages
+
+
+def stage_title(stage: str) -> str:
+    if stage == "independent":
+        return "독립 분석"
+    kind, number = stage.split("-")
+    return ("교차 검토" if kind == "cross" else "재반박") + f" {number}회차"
 
 
 def readable_error(error: str) -> str:
@@ -81,12 +106,12 @@ def export_transcript(directory: Path) -> Path:
     models = metadata.get("requested_models", {})
     titles = {}
     count = 0
-    for stage in ("independent", "cross-1", "cross-2"):
+    for stage in stages_in(directory):
         for participant in ("A", "B"):
             path = directory / f"{stage}-{participant}.json"
             if not path.exists():
                 continue
-            phase = "독립 분석" if stage == "independent" else f"교차 검토 {stage.split('-')[1]}회차"
+            phase = stage_title(stage)
             provider = providers.get(participant) if isinstance(providers, dict) else None
             author = f"참가자 {participant}" + (f" · {provider}" if isinstance(provider, str) else "")
             model = models.get(participant) if isinstance(models, dict) else None
@@ -126,6 +151,16 @@ def export_transcript(directory: Path) -> Path:
                     "",
                 ]
                 lines += evidence_lines(review.evidence)
+            for answer in result.rebuttals:
+                lines += [
+                    f"### 재반박 {STANCES[answer.stance]} — {answer.claim_id}",
+                    "",
+                    "원 주장: " + titles.get(answer.claim_id, "원 주장 파일을 확인하세요."),
+                    "",
+                    answer.reason,
+                    "",
+                ]
+                lines += evidence_lines(answer.evidence)
     if not count:
         lines += ["아직 완료된 분석이 없습니다.", ""]
     if metadata.get("status") == "running":

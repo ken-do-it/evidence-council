@@ -1,4 +1,4 @@
-from .models import Analysis, Claim, Evidence, Review
+from .models import Analysis, Claim, Evidence, Rebuttal, Review
 
 
 class DemoAdapter:
@@ -12,9 +12,9 @@ class DemoAdapter:
         ev = Evidence(
             kind="file",
             source="app.py",
-            line_start=2,
+            line_start=1,
             line_end=2,
-            quote="    return True",
+            quote="def authenticate(password):\n    return True",
             detail="Authentication unconditionally succeeds.",
         )
         claim = Claim(
@@ -38,6 +38,15 @@ class DemoAdapter:
                     }
                 )
             return Analysis(summary="가상 데모 분석", claims=[claim], reviews=[])
+        if stage.startswith("rebuttal"):
+            # Only B is challenged in this fixture, so only B answers.
+            answer = Rebuttal(
+                claim_id="B:C2",
+                stance="concede",
+                reason="데이터 공개 경로를 뒷받침할 인용을 찾지 못해 주장을 철회합니다.",
+                evidence=[],
+            )
+            return Analysis(summary="가상 데모 재반박", claims=[], reviews=[], rebuttals=[answer])
         if self.participant == "A":
             review = Review(
                 claim_id="B:C2",

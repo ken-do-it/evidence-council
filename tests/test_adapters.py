@@ -181,3 +181,19 @@ def test_requested_model_is_passed_as_single_argument(tmp_path, monkeypatch, nam
 def test_invalid_model_name_rejected(tmp_path, model):
     with pytest.raises(ValueError, match="model"):
         Adapter("codex", tmp_path, tmp_path, 10, model=model)
+
+
+def test_schema_requires_every_property():
+    """OpenAI structured outputs reject a schema whose `required` omits any property."""
+    from evidence_council.models import Analysis, schema
+
+    document = schema()
+    for node in [document, *document.get("$defs", {}).values()]:
+        if node.get("type") == "object" and node.get("properties"):
+            assert set(node["required"]) == set(node["properties"]), node.get("title")
+            assert node.get("additionalProperties") is False
+    assert "rebuttals" in document["required"]
+    assert "answers" in document["required"]
+    # Parsing stays lenient so runs saved before those fields existed still load.
+    old = Analysis.model_validate({"summary": "", "claims": [], "reviews": []})
+    assert old.rebuttals == [] and old.answers == []

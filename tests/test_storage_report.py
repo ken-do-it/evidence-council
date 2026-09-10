@@ -1,10 +1,11 @@
 import json
+from datetime import UTC, datetime
 
 import pytest
 
 from evidence_council.cli import main
 from evidence_council.demo import DemoAdapter
-from evidence_council.report import synthesize
+from evidence_council.report import PLAN_STATUS, plan, synthesize
 from evidence_council.storage import find_runs, new_run, run_base, runs_root, write_json
 
 
@@ -24,6 +25,17 @@ def test_run_paths_unique_and_atomic_json(tmp_path):
     write_json(one / "run.json", {"status": "completed"})
     assert json.loads((one / "run.json").read_text())["status"] == "completed"
     assert not (one / "run.json.tmp").exists()
+
+
+def test_dashboard_reserved_run_can_be_claimed_once(tmp_path):
+    run_id = f"{datetime.now(UTC):%Y%m%d}T120000Z-abcdef123456"
+    reserved = tmp_path / "output" / run_id
+    reserved.mkdir(parents=True)
+    (reserved / "launch.log").write_text("starting", encoding="utf-8")
+    assert new_run(tmp_path, tmp_path / "output", run_id) == reserved
+    (reserved / "run.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        new_run(tmp_path, tmp_path / "output", run_id)
 
 
 def make_run(base, run_id, **fields):
@@ -120,3 +132,69 @@ def test_invalid_field_does_not_break_other_runs(tmp_path, capsys, fields):
 def test_new_metadata_fields_remain_compatible(tmp_path):
     make_run(tmp_path, "run", sessions={"A": "session"}, future_field={"value": 1})
     assert find_runs(tmp_path)[0]["status"] == "unknown"
+
+
+def finding(claim_id, category, severity="medium", matched=1, total=1, stance=None):
+    checks = [{"matched": i < matched, "evidence": {}, "reason": ""} for i in range(total)]
+    return {
+        "id": claim_id,
+        "participant": claim_id.split(":")[0],
+        "category": category,
+        "claim": {"severity": severity, "recommendation": f"{claim_id} 조치"},
+        "review": {"verdict": "disagree"} if category == "disagreement" else None,
+        "rebuttal": {"stance": stance} if stance else None,
+        "citation_checks": checks,
+        "review_citation_checks": [],
+        "rebuttal_citation_checks": [],
+    }
+
+
+def test_every_category_maps_to_a_plan_status():
+    # A new finding category must not silently fall out of the plan.
+    assert set(PLAN_STATUS) == {
+        "citation_backed_agreement",
+        "disagreement",
+        "withdrawn",
+        "discovered_unreviewed",
+        "minority_or_unresolved",
+        "unverified",
+    }
+    for category, status in PLAN_STATUS.items():
+        decision = plan([finding("A:C1", category)])[0]
+        assert decision["status"] == status
+        assert decision["action"] == "A:C1 조치"
+        assert decision["rationale"]
+
+
+def test_agreement_without_matched_citation_is_never_ready():
+    # Two models agreeing is not evidence; only the classifier's evidence status decides.
+    rows = [finding("A:C1", "unverified", matched=0), finding("B:C1", "minority_or_unresolved")]
+    assert {d["status"] for d in plan(rows)} == {"needs_evidence"}
+
+
+def test_ready_requires_every_claim_citation_to_match():
+    decision = plan([finding("A:C1", "citation_backed_agreement", matched=1, total=2)])[0]
+    assert decision["status"] == "needs_evidence"
+
+
+def test_plan_orders_by_status_then_severity(tmp_path):
+    rows = [
+        finding("A:low", "citation_backed_agreement", severity="low"),
+        finding("A:high", "citation_backed_agreement", severity="high"),
+        finding("B:drop", "withdrawn", stance="concede"),
+        finding("B:dispute", "disagreement", severity="high", stance="hold"),
+    ]
+    assert [d["claim_id"] for d in plan(rows)] == ["A:high", "A:low", "B:dispute", "B:drop"]
+
+
+def test_disagreement_rationale_names_the_author_stance():
+    held = plan([finding("B:C2", "disagreement", stance="hold")])[0]
+    assert "주장을 유지했습니다" in held["rationale"]
+    silent = plan([finding("B:C2", "disagreement")])[0]
+    assert "작성자의 답변이 없습니다" in silent["rationale"]
+
+
+def test_plan_counts_matched_citations():
+    decision = plan([finding("A:C1", "citation_backed_agreement", matched=1, total=3)])[0]
+    assert (decision["evidence_matched"], decision["evidence_total"]) == (1, 3)
+    assert "1/3건 일치" in decision["rationale"]
