@@ -350,6 +350,12 @@ def execute(
         metadata["discoveries_made"] = {p: len(items) for p, items in found.items()}
         checkpoint()
         rows = synthesize(repository, analyses, cross_reviews, rebuttals, found)
+        for row in rows:
+            participant = row["participant"]
+            row["author_provider"] = metadata["providers"].get(participant, "unknown")
+            row["reviewer_provider"] = metadata["providers"].get(
+                "B" if participant == "A" else "A", "unknown"
+            )
         decisions = plan(rows)
         write_json(
             run_dir / "report.json",

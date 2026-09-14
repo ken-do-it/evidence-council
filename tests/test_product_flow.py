@@ -109,3 +109,16 @@ def test_cli_no_rebuttal_reaches_engine_as_false(tmp_path, monkeypatch):
             == 0
         )
     assert execute.call_args.kwargs["rebuttal"] is False
+
+
+def test_provider_labels_follow_saved_identity():
+    from evidence_council.report import author_names
+
+    assert author_names({"participant": "A", "author_provider": "claude", "reviewer_provider": "codex"}) == (
+        "Claude",
+        "Codex",
+    )
+    assert author_names({"participant": "B", "author_provider": "claude", "reviewer_provider": "claude"}) == (
+        "Claude",
+        "Claude",
+    )

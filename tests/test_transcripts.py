@@ -197,3 +197,55 @@ def test_known_secret_shapes_are_flagged(sample, expected):
 def test_ordinary_text_is_not_flagged():
     assert transcripts.scan_secrets(["인증 흐름을 단순화하고 실패 시 False를 반환하게 하자"]) == []
     assert transcripts.scan_secrets([]) == []
+
+
+def test_selected_conversation_excludes_reasoning_and_other_projects(tmp_path):
+    home, repo = tmp_path / "sessions", tmp_path / "repo"
+    repo.mkdir()
+    path = write_session(home, "mine", repo, ["request"])
+    other = write_session(home, "other", tmp_path / "other", ["private"])
+    with path.open("a", encoding="utf-8") as out:
+        for channel in ("analysis", "final", "commentary"):
+            out.write(
+                "\n"
+                + json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {
+                            "type": "message",
+                            "role": "assistant",
+                            "channel": channel,
+                            "content": [{"type": "output_text", "text": channel}],
+                        },
+                    }
+                )
+            )
+    sessions = transcripts.conversations(repo, home=home)["sessions"]
+    assert len(sessions) == 1
+    result = transcripts.conversations(repo, sessions[0]["id"], home)
+    assert [m["text"] for m in result["messages"]] == ["request", "final", "commentary"]
+    for invalid in (str(path), transcripts.conversation_id(other), []):
+        with pytest.raises(ValueError):
+            transcripts.conversations(repo, invalid, home)
+
+
+def test_preview_extracts_request_and_handles_malformed_payload(tmp_path):
+    path = write_session(
+        tmp_path,
+        "mine",
+        tmp_path,
+        [
+            "<in-app-browser-context>context</in-app-browser-context>\n## My request:\nactual request",
+            "<environment_context>ignored</environment_context>",
+        ],
+    )
+    with path.open("a", encoding="utf-8") as out:
+        out.write('\n{"type":"response_item","payload":[]}\ninvalid')
+    assert [m["text"] for m in transcripts.visible_messages(path)] == ["actual request"]
+
+
+def test_preview_bounds_messages_and_text(tmp_path):
+    path = write_session(tmp_path, "mine", tmp_path, ["x" * 9000] * 81)
+    messages = transcripts.visible_messages(path)
+    assert len(messages) == 80
+    assert all(m["truncated"] and len(m["text"]) == 8000 for m in messages)

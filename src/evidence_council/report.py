@@ -23,10 +23,16 @@ PLAN_TITLES = {
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
 
+def author_names(row):
+    names = {"codex": "Codex", "claude": "Claude", "demo": "데모 AI"}
+    author = row.get("author_provider") or ("codex" if row.get("participant") == "A" else "claude")
+    reviewer = row.get("reviewer_provider") or ("claude" if row.get("participant") == "A" else "codex")
+    return names.get(author, author), names.get(reviewer, reviewer)
+
+
 def rationale(row, matched, total):
     review, answer = row.get("review"), row.get("rebuttal")
-    author = "Codex" if row.get("participant") == "A" else "Claude"
-    reviewer = "Claude" if row.get("participant") == "A" else "Codex"
+    author, reviewer = author_names(row)
     citation = f"주장 인용 {matched}/{total}건 일치"
     if row["category"] == "citation_backed_agreement":
         return f"{reviewer}가 {author}의 제안에 동의했고 {citation}. 인용 일치는 위치 확인일 뿐 의미를 증명하지 않습니다."
@@ -280,7 +286,7 @@ def markdown(metadata, rows, decisions=None):
             ]
             if row["review"]:
                 review = row["review"]
-                lines += [f"상대 검토 ({review['verdict']}): {review['reason']}", ""]
+                lines += [f"{author_names(row)[1]} 검토 ({review['verdict']}): {review['reason']}", ""]
             if row.get("rebuttal"):
                 answer = row["rebuttal"]
                 lines += [

@@ -85,12 +85,19 @@ def test_launch_rechecks_that_selected_claim_is_still_eligible(tmp_path):
 
 
 def test_worker_warns_about_changes_outside_manifest_files(tmp_path):
-    _repo, run = make_review(tmp_path)
+    import subprocess
+
+    repo, run = make_review(tmp_path)
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
     prepare(run, ["A:C1"])
+
+    def apply_changes(*args, **kwargs):
+        (repo / "app.py").write_text("fixed\n", encoding="utf-8")
+        (repo / "outside.py").write_text("outside\n", encoding="utf-8")
+
     with (
         patch("evidence_council.applications.executable", return_value=["codex"]),
-        patch("evidence_council.applications.run_process"),
-        patch("evidence_council.applications._changed_paths", return_value={"app.py", "outside.py"}),
+        patch("evidence_council.applications.run_process", side_effect=apply_changes),
     ):
         assert worker(run) == 0
     manifest = json.loads((run / "application.json").read_text(encoding="utf-8"))
@@ -120,3 +127,56 @@ def test_fast_worker_completion_is_not_overwritten_by_launcher(tmp_path):
     )
     with pytest.raises(ValueError, match="덮어쓸"):
         prepare(run, ["A:C1"])
+
+
+def test_changed_action_requires_a_new_preview(tmp_path):
+    repo, run = make_review(tmp_path)
+    prepare(run, ["A:C1"])
+    path = run / "report.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["findings"][0]["claim"]["recommendation"] = "다른 수정 내용"
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    with pytest.raises(ValueError, match="다시 확인"):
+        launch(run, repo)
+
+
+def test_approved_plan_keeps_question_context(tmp_path):
+    _repo, run = make_review(tmp_path)
+    question = run / "questions" / "one"
+    question.mkdir(parents=True)
+    (question / "question.json").write_text(
+        json.dumps(
+            {
+                "id": "one",
+                "claim_id": "A:C1",
+                "status": "completed",
+                "question": "왜 필요한가요?",
+                "answers": [{"provider": "claude", "response": "오류를 방지합니다."}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    selected = prepare(run, ["A:C1"])["selected"][0]
+    assert selected["discussion"][0]["question"] == "왜 필요한가요?"
+    assert selected["discussion"][0]["answers"][0]["provider"] == "claude"
+    assert selected["decision_fingerprint"]
+
+
+def test_failed_worker_preserves_actual_partial_changes(tmp_path):
+    import subprocess
+
+    repo, run = make_review(tmp_path)
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    prepare(run, ["A:C1"])
+
+    def fail_after_write(*args, **kwargs):
+        (repo / "app.py").write_text("partial change\n", encoding="utf-8")
+        raise RuntimeError("provider stopped")
+
+    with (
+        patch("evidence_council.applications.executable", return_value=["codex"]),
+        patch("evidence_council.applications.run_process", side_effect=fail_after_write),
+    ):
+        assert worker(run) == 1
+    changes = json.loads((run / "apply-changes.json").read_text(encoding="utf-8"))
+    assert any(row["path"] == "app.py" and "+partial change" in row["diff"] for row in changes["files"])

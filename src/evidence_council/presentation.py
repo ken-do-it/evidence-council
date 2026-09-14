@@ -17,6 +17,7 @@ def application_view(directory: Path, output: Path):
     if not app:
         return None
     result = dict(app)
+    result["changes"] = read_object(directory / "apply-changes.json")
     child_id = app.get("recheck_run_id")
     if app.get("status") == "rechecking" and isinstance(child_id, str):
         child = (output / child_id).resolve()

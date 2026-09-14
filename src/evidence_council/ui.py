@@ -23,7 +23,7 @@ from .followups import history as question_history
 from .followups import start as start_question
 from .presentation import application_view, diagnostics
 from .storage import find_runs, write_json
-from .transcripts import CONTEXT_WARNING, scan_text
+from .transcripts import CONTEXT_WARNING, conversations, scan_text
 from .usage import for_run as usage_for_run
 from .usage import total as usage_total
 
@@ -409,6 +409,7 @@ def handler_for(app: Dashboard):
                         "/api/chat",
                         "/api/ask",
                         "/api/scan",
+                        "/api/conversations",
                     }
                     or not 0 < length <= 200000
                 ):
@@ -428,6 +429,8 @@ def handler_for(app: Dashboard):
                     result = app.ask(data)
                 elif self.path == "/api/decide":
                     result = app.decide(data)
+                elif self.path == "/api/conversations":
+                    result = conversations(app.repository, data.get("id"))
                 elif self.path == "/api/scan":
                     result = app.scan(data)
                 else:

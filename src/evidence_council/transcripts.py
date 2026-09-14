@@ -6,6 +6,7 @@ user's own turns, and caps the total size. What gets injected is written to the 
 so the user can read exactly what left the machine.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -93,7 +94,10 @@ def session_files(repository: Path, home: Path | None = None) -> list[Path]:
             continue
         if not isinstance(first, dict) or first.get("type") != "session_meta":
             continue
-        cwd = (first.get("payload") or {}).get("cwd")
+        payload = first.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        cwd = payload.get("cwd")
         if isinstance(cwd, str) and os.path.normcase(str(Path(cwd))) == target:
             selected.append(path)
     dated = []
@@ -103,6 +107,77 @@ def session_files(repository: Path, home: Path | None = None) -> list[Path]:
         except OSError:
             continue
     return [path for _, _, path in sorted(dated)]
+
+
+def conversation_id(path: Path) -> str:
+    return hashlib.sha256(str(path.resolve()).encode()).hexdigest()
+
+
+def visible_messages(path: Path) -> list[dict]:
+    """Bounded preview of user text and visible assistant replies, never reasoning/tools."""
+    messages = []
+    with path.open(encoding="utf-8") as handle:
+        consumed = 0
+        while True:
+            line = handle.readline(2_000_001)
+            if not line:
+                break
+            consumed += len(line)
+            if len(line) > 2_000_000 or consumed > 20_000_000:
+                raise ValueError("대화 파일이 미리보기 제한을 초과합니다. 필요한 내용을 직접 붙여 넣으세요.")
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or event.get("type") != "response_item":
+                continue
+            item = event.get("payload")
+            if not isinstance(item, dict) or item.get("type") != "message":
+                continue
+            role = item.get("role")
+            if role not in {"user", "assistant"}:
+                continue
+            if role == "assistant" and (
+                item.get("channel") not in {"final", "commentary"}
+                or item.get("recipient") not in {None, "all"}
+            ):
+                continue
+            content = item.get("content")
+            if not isinstance(content, list):
+                continue
+            text = "\n".join(
+                block["text"]
+                for block in content
+                if isinstance(block, dict)
+                and block.get("type") in {"input_text", "output_text"}
+                and isinstance(block.get("text"), str)
+            ).strip()
+            if role == "user":
+                if "## My request:" in text:
+                    text = text.split("## My request:", 1)[1].strip()
+                if not is_intent(text):
+                    continue
+            if text:
+                messages.append({"role": role, "text": text[:8000], "truncated": len(text) > 8000})
+    return messages[-80:]
+
+
+def conversations(repository: Path, selected=None, home: Path | None = None) -> dict:
+    """Resolve opaque IDs only against this repository; never accept caller paths."""
+    files = session_files(repository, home)[-50:]
+    if selected is not None:
+        if not isinstance(selected, str):
+            raise ValueError("대화를 선택하세요.")
+        path = next((p for p in files if conversation_id(p) == selected), None)
+        if path is None:
+            raise ValueError("현재 프로젝트의 대화를 찾을 수 없습니다. 목록을 다시 여세요.")
+        return {"messages": visible_messages(path)}
+    return {
+        "sessions": [
+            {"id": conversation_id(path), "label": path.stem.removeprefix("rollout-")}
+            for path in reversed(files)
+        ]
+    }
 
 
 def user_turns(path: Path) -> list[str]:
