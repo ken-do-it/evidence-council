@@ -229,7 +229,8 @@ def test_dashboard_explains_locked_history_and_auto_selects_latest():
     assert "제안됨 · 아직 적용 안 됨" in PAGE
     assert "Evidence Council은 코드를 자동으로 수정하지 않습니다" in PAGE
     assert "선택한 제안 수정 계획 확인" in PAGE
-    assert "선택 항목 최종 승인 및 수정" in PAGE
+    assert "별도 작업공간에서 수정안 만들기" in PAGE
+    assert "변경 내용 승인 및 원본에 반영" in PAGE
     assert "두 AI에게 변경 재검토 요청" in PAGE
     assert "현재 프로젝트" in PAGE
     assert "다크 모드" in PAGE

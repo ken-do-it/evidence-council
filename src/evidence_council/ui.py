@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from .applications import launch as launch_application
-from .applications import load_application, prepare
+from .applications import load_application, prepare, publish_draft
 from .chat import context_markdown, load_chat, start_chat
 from .config import LoadedConfig, load_config, resolve_scope
 from .dashboard import PAGE
@@ -207,6 +207,10 @@ class Dashboard:
         model = ((report.get("metadata") or {}).get("requested_models") or {}).get("A")
         return launch_application(directory, self.repository, model)
 
+    def publish_draft(self, data):
+        with self.lock:
+            return publish_draft(self._directory(data.get("run_id")), self.repository, data.get("patch_hash"))
+
     def recheck_application(self, data):
         run_id = data.get("run_id")
         directory = self._directory(run_id)
@@ -224,7 +228,11 @@ class Dashboard:
                 f"수정이 올바른지 판단해줘. 적용 항목: {actions}",
                 "rounds": self.config.values.rounds,
                 "timeout": self.config.values.timeout,
-                "scope": ",".join(application.get("files") or []),
+                "scope": ",".join(
+                    name
+                    for name in (application.get("changed_files") or application.get("files") or [])
+                    if (self.repository / name).is_file()
+                ),
             }
         )
         application = load_application(directory)
@@ -404,6 +412,7 @@ def handler_for(app: Dashboard):
                         "/api/review",
                         "/api/prepare",
                         "/api/apply",
+                        "/api/publish",
                         "/api/recheck",
                         "/api/decide",
                         "/api/chat",
@@ -423,6 +432,8 @@ def handler_for(app: Dashboard):
                     result = app.prepare_application(data)
                 elif self.path == "/api/apply":
                     result = app.launch_application(data)
+                elif self.path == "/api/publish":
+                    result = app.publish_draft(data)
                 elif self.path == "/api/recheck":
                     result = app.recheck_application(data)
                 elif self.path == "/api/ask":

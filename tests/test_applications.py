@@ -90,6 +90,10 @@ def test_worker_warns_about_changes_outside_manifest_files(tmp_path):
     repo, run = make_review(tmp_path)
     subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
     prepare(run, ["A:C1"])
+    manifest_path = run / "application.json"
+    legacy = json.loads(manifest_path.read_text(encoding="utf-8"))
+    legacy.pop("mode")
+    manifest_path.write_text(json.dumps(legacy), encoding="utf-8")
 
     def apply_changes(*args, **kwargs):
         (repo / "app.py").write_text("fixed\n", encoding="utf-8")
@@ -168,6 +172,10 @@ def test_failed_worker_preserves_actual_partial_changes(tmp_path):
     repo, run = make_review(tmp_path)
     subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
     prepare(run, ["A:C1"])
+    manifest_path = run / "application.json"
+    legacy = json.loads(manifest_path.read_text(encoding="utf-8"))
+    legacy.pop("mode")
+    manifest_path.write_text(json.dumps(legacy), encoding="utf-8")
 
     def fail_after_write(*args, **kwargs):
         (repo / "app.py").write_text("partial change\n", encoding="utf-8")
