@@ -4,3 +4,5 @@ claude_model = "sonnet"
 rounds = 1
 timeout = 600
 output = ".aireview"
+verification_commands = [["python", "-m", "pytest", "-q"]]
+verification_timeout = 300

@@ -19,6 +19,7 @@ from .decisions import current_plan, load_report
 from .followups import history as question_history
 from .process import executable, run_process
 from .storage import write_json
+from .verification import run_commands
 
 
 def _now():
@@ -60,7 +61,12 @@ def decision_fingerprint(decision):
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def prepare(run_dir: Path, claim_ids: list[str]) -> dict:
+def prepare(
+    run_dir: Path,
+    claim_ids: list[str],
+    verification_commands: list[list[str]] | None = None,
+    verification_timeout: int = 300,
+) -> dict:
     """Validate a selection and persist a reviewable plan without modifying source files."""
     existing = load_application(run_dir)
     if existing and existing.get("status") != "awaiting_approval":
@@ -121,6 +127,8 @@ def prepare(run_dir: Path, claim_ids: list[str]) -> dict:
         "selected": selected,
         "files": sorted(item for item in files if item),
         "summary_file": "apply-summary.md",
+        "verification_commands": verification_commands or [],
+        "verification_timeout": verification_timeout,
         "error": None,
     }
     write_json(_manifest_path(run_dir), manifest)
@@ -314,6 +322,18 @@ def draft_worker(run_dir, model=None):
                 messages.append(item["text"])
         (run_dir / "apply-summary.md").write_text("\n\n".join(messages), encoding="utf-8")
         sealed = drafts.seal(run_dir)
+        commands = manifest.get("verification_commands") or []
+        if commands:
+            run_commands(
+                workspace,
+                run_dir,
+                commands,
+                int(manifest.get("verification_timeout") or 300),
+            )
+            # A test command must not silently become another source editor.
+            after_verification = drafts.seal(run_dir)
+            if after_verification["patch_hash"] != sealed["patch_hash"]:
+                raise RuntimeError("검증 명령이 수정안 파일을 변경하여 결과를 폐기했습니다.")
         changed = [row["path"] for row in sealed["changes"]["files"]]
         allowed = {str(path).replace("\\", "/") for path in manifest.get("files") or []}
         manifest = load_application(run_dir)

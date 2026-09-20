@@ -4,7 +4,7 @@ from .models import Evidence
 
 
 def check_evidence(repository: Path, evidence: Evidence) -> dict:
-    """Check citation bytes only; never execute model-supplied commands."""
+    """Match cited text inside the requested line window; never execute supplied commands."""
     result = {
         "evidence": evidence.model_dump(),
         "matched": False,

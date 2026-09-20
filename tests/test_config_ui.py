@@ -61,6 +61,22 @@ def test_invalid_or_missing_explicit_config_is_clear(tmp_path):
         load_config(tmp_path)
 
 
+def test_verification_commands_are_explicit_argument_arrays(tmp_path):
+    (tmp_path / "evidence-council.toml").write_text(
+        '[review]\nverification_commands=[["python", "-m", "pytest", "-q"]]\nverification_timeout=45\n',
+        encoding="utf-8",
+    )
+    loaded = load_config(tmp_path)
+    assert loaded.values.verification_commands == [["python", "-m", "pytest", "-q"]]
+    assert loaded.values.verification_timeout == 45
+
+    (tmp_path / "evidence-council.toml").write_text(
+        '[review]\nverification_commands=[["python", "bad\\nargument"]]\n', encoding="utf-8"
+    )
+    with pytest.raises((ValueError, ValidationError)):
+        load_config(tmp_path)
+
+
 def test_dashboard_starts_review_with_argument_array(tmp_path):
     (tmp_path / "evidence-council.toml").write_text('[review]\noutput=".aireview"\n', encoding="utf-8")
     dashboard = Dashboard(tmp_path, load_config(tmp_path))

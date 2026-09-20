@@ -196,7 +196,12 @@ class Dashboard:
         ):
             raise ValueError("실행과 적용 항목을 올바르게 선택하세요.")
         directory = self._directory(run_id)
-        return prepare(directory, claim_ids)
+        return prepare(
+            directory,
+            claim_ids,
+            self.config.values.verification_commands,
+            self.config.values.verification_timeout,
+        )
 
     def launch_application(self, data):
         run_id = data.get("run_id")
@@ -366,6 +371,18 @@ def handler_for(app: Dashboard):
             host = self.headers.get("Host", "").partition(":")[0].strip("[]").lower()
             return host in {"127.0.0.1", "localhost"}
 
+        def valid_origin(self):
+            origin = self.headers.get("Origin")
+            if not origin:
+                return True
+            return origin in {
+                f"http://127.0.0.1:{self.server.server_port}",
+                f"http://localhost:{self.server.server_port}",
+            }
+
+        def valid_token(self):
+            return self.headers.get("X-Evidence-Token") == app.token
+
         def send_json(self, value, status=200):
             body = json.dumps(value, ensure_ascii=False).encode()
             self.send_response(status)
@@ -390,8 +407,13 @@ def handler_for(app: Dashboard):
                         "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
                     )
                     self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    self.send_header("X-Content-Type-Options", "nosniff")
                     self.end_headers()
                     self.wfile.write(body)
+                elif not self.valid_token():
+                    self.send_json({"error": "요청 토큰이 올바르지 않습니다."}, 403)
                 elif parsed.path == "/api/state":
                     self.send_json(app.state())
                 elif parsed.path == "/api/run":
@@ -402,7 +424,7 @@ def handler_for(app: Dashboard):
                 self.send_json({"error": str(exc)}, 400)
 
         def do_POST(self):
-            if not self.valid_host() or self.headers.get("X-Evidence-Token") != app.token:
+            if not self.valid_host() or not self.valid_origin() or not self.valid_token():
                 return self.send_json({"error": "요청 토큰이 올바르지 않습니다."}, 403)
             try:
                 length = int(self.headers.get("Content-Length", "0"))

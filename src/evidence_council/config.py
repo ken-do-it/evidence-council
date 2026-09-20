@@ -4,7 +4,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ProjectConfig(BaseModel):
@@ -20,6 +20,24 @@ class ProjectConfig(BaseModel):
     # New claims a participant may raise while cross-reviewing. 0 restores the
     # original contract where cross-review can only judge existing claims.
     discoveries: int = Field(default=3, ge=0, le=5)
+    verification_commands: list[list[str]] = Field(default_factory=list, max_length=10)
+    verification_timeout: int = Field(default=300, ge=1, le=1800)
+
+    @field_validator("verification_commands")
+    @classmethod
+    def valid_verification_commands(cls, commands):
+        for command in commands:
+            if not command or len(command) > 30:
+                raise ValueError("verification command must contain 1-30 arguments")
+            if any(
+                not isinstance(argument, str)
+                or not argument
+                or len(argument) > 1000
+                or any(character in argument for character in "\r\n\0")
+                for argument in command
+            ):
+                raise ValueError("verification command contains an invalid argument")
+        return commands
 
 
 @dataclass(frozen=True)
