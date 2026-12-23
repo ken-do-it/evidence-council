@@ -1,6 +1,20 @@
 # Evidence Council
 
-Codex CLI와 Claude Code가 저장소를 독립 분석하고, 상대 주장을 교차 검토한 뒤 **인용 근거·불일치·미검증을 분리한 보고서**를 만드는 로컬 CLI입니다.
+[이기진 · Kijin Lee](https://github.com/ken-do-it) · [한국어 포트폴리오](https://kenjustdoit.com/#/project/council) · [English portfolio](https://kenjustdoit.com/en/#/project/council)
+
+## 두 모델이 동의하면 근거도 충분할까? · When two models agree, what supports the claim?
+
+Codex CLI와 Claude Code의 독립 검토를 비교하는 Python 도구입니다. 의견 일치, 인용 근거, 남은 의문을 구분해서 사람이 검토할 수 있도록 구성했습니다.
+
+Evidence Council is a Python CLI and local dashboard for comparing independent reviews by Codex CLI and Claude Code. The report separates agreement, cited evidence and unresolved questions. A shared conclusion still needs a human check.
+
+1. [CLI entry point](src/evidence_council/cli.py#L95) · 명령과 옵션이 정의된 곳입니다. Start here to see how the commands are configured.
+2. [Demo adapter](src/evidence_council/demo.py) · 실제 모델을 호출하지 않고 예시 결과를 생성합니다. Run `evidence-council demo` after installing to explore the workflow with synthetic responses.
+3. [검증 기록 · Validation notes](docs/VALIDATION.md) · 확인한 동작과 검증 범위를 살펴볼 수 있습니다. These checks document behaviour, not a measured improvement in review accuracy.
+
+**Local setup** · Use Python 3.11 or newer in a virtual environment. Install with `python -m pip install -e ".[dev]"`, then run `evidence-council doctor` to check CLI availability. Live reviews require configured model CLIs. See the execution and data handling notes below before running a review.
+
+---
 
 현재 버전: **0.1.0 MVP**. Python 3.11 이상. 로컬 CLI와 로컬 대시보드를 제공합니다.
 
