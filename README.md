@@ -2,9 +2,9 @@
 
 [이기진 · Kijin Lee](https://github.com/ken-do-it) · [이력서](https://kenjustdoit.com/#/resume) · [Resume](https://kenjustdoit.com/en/#/resume) · [한국어 사례](https://kenjustdoit.com/#/project/council) · [Case study](https://kenjustdoit.com/en/#/project/council) · [코드 · Code](https://github.com/ken-do-it/evidence-council/blob/main/src/evidence_council/cli.py#L95) · [kenjustdoitkr@gmail.com](mailto:kenjustdoitkr@gmail.com)
 
-**개인 프로젝트 · 로컬 MVP** · Python CLI와 검토 대시보드 개발
+**실험 프로젝트 · 개발 중인 로컬 MVP** · Python CLI와 검토 대시보드 개발
 
-**Personal project · Local MVP** · Built a Python CLI and a review dashboard
+**Experimental project · Local MVP in development** · Built a Python CLI and a review dashboard
 
 ## 두 모델이 동의하면 근거도 충분할까? · When two models agree, what supports the claim?
 
